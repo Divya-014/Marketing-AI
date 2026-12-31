@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from dotenv import load_dotenv
 from google import genai
 from google.genai import errors as genai_errors
+from google.genai import types as genai_types
 
 # Default to a fast, cost-efficient stable Flash model; override via GEMINI_MODEL.
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
@@ -59,8 +60,17 @@ class GeminiService:
 
         self.client = genai.Client(api_key=resolved_key)
 
-    def generate_text(self, prompt: str, model_name: Optional[str] = None) -> str:
-        """Send a text prompt to Gemini and return the generated text response."""
+    def generate_text(
+        self,
+        prompt: str,
+        model_name: Optional[str] = None,
+        *,
+        system_instruction: Optional[str] = None,
+        response_mime_type: Optional[str] = None,
+        response_schema: Optional[Any] = None,
+        temperature: Optional[float] = None,
+    ) -> str:
+        """Send a text prompt to Gemini with optional structured-output configuration."""
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("Prompt must be a non-empty string.")
 
@@ -68,11 +78,26 @@ class GeminiService:
         if not target_model:
             raise GeminiConfigurationError("Target Gemini model name cannot be empty.")
 
+        config_kwargs: dict[str, Any] = {}
+        if system_instruction is not None and system_instruction.strip():
+            config_kwargs["system_instruction"] = system_instruction.strip()
+        if response_mime_type is not None:
+            config_kwargs["response_mime_type"] = response_mime_type
+        if response_schema is not None:
+            config_kwargs["response_schema"] = response_schema
+        if temperature is not None:
+            config_kwargs["temperature"] = temperature
+
+        config = genai_types.GenerateContentConfig(**config_kwargs) if config_kwargs else None
+
         try:
-            response = self.client.models.generate_content(
-                model=target_model,
-                contents=prompt.strip(),
-            )
+            request_kwargs: dict[str, Any] = {
+                "model": target_model,
+                "contents": prompt.strip(),
+            }
+            if config is not None:
+                request_kwargs["config"] = config
+            response = self.client.models.generate_content(**request_kwargs)
         except genai_errors.APIError as exc:
             status_code = getattr(exc, "code", None)
             details = getattr(exc, "message", None) or str(exc)
