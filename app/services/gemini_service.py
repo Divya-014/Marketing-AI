@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 from typing import Any, Optional
 
@@ -58,7 +59,10 @@ class GeminiService:
         if not self.model_name:
             raise GeminiConfigurationError("Configured Gemini model name cannot be empty.")
 
-        self.client = genai.Client(api_key=resolved_key)
+        self.client = genai.Client(
+            api_key=resolved_key,
+            http_options=genai_types.HttpOptions(timeout=120_000),
+        )
 
     def generate_text(
         self,
@@ -90,23 +94,33 @@ class GeminiService:
 
         config = genai_types.GenerateContentConfig(**config_kwargs) if config_kwargs else None
 
-        try:
-            request_kwargs: dict[str, Any] = {
-                "model": target_model,
-                "contents": prompt.strip(),
-            }
-            if config is not None:
-                request_kwargs["config"] = config
-            response = self.client.models.generate_content(**request_kwargs)
-        except genai_errors.APIError as exc:
-            status_code = getattr(exc, "code", None)
-            details = getattr(exc, "message", None) or str(exc)
-            prefix = f"Gemini API error (status {status_code})" if status_code else "Gemini API error"
-            raise GeminiAPIError(f"{prefix}: {details}") from exc
-        except Exception as exc:
-            raise GeminiAPIError(
-                f"Unexpected error while communicating with Gemini API ({type(exc).__name__}): {exc}"
-            ) from exc
+        request_kwargs: dict[str, Any] = {
+            "model": target_model,
+            "contents": prompt.strip(),
+        }
+        if config is not None:
+            request_kwargs["config"] = config
+
+        max_attempts = 3
+        response = None
+        for attempt in range(1, max_attempts + 1):
+            try:
+                response = self.client.models.generate_content(**request_kwargs)
+                break
+            except genai_errors.APIError as exc:
+                status_code = getattr(exc, "code", None)
+                if status_code in (429, 503, 504) and attempt < max_attempts:
+                    time.sleep(2.0 * attempt)
+                    continue
+                details = getattr(exc, "message", None) or str(exc)
+                prefix = (
+                    f"Gemini API error (status {status_code})" if status_code else "Gemini API error"
+                )
+                raise GeminiAPIError(f"{prefix}: {details}") from exc
+            except Exception as exc:
+                raise GeminiAPIError(
+                    f"Unexpected error while communicating with Gemini API ({type(exc).__name__}): {exc}"
+                ) from exc
 
         generated_text = (getattr(response, "text", None) or "").strip()
         if not generated_text:
