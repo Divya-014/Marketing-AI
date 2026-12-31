@@ -4,7 +4,7 @@
 
 **Marketing AI** is an AI-powered social media and content automation platform designed for marketing teams to connect social media accounts and blog CMS platforms, maintain consistent brand guidelines, generate and adapt content with AI, manage multi-stage approval workflows, schedule automated publishing, and track post performance.
 
-> **Project Status:** **Milestone 3 (Database Setup & Brand Profile Management)** — SQLite + SQLAlchemy 2.0 ORM persistence (`app/database/`) and Brand Profile CRUD/validation (`app/services/brand_profile_service.py`) are implemented alongside the Gemini API service (`app/services/gemini_service.py`). AI agents, LangGraph workflows, MCP tools, backend APIs, social/CMS connectors, and the frontend remain **planned** for upcoming milestones.
+> **Project Status:** **Milestone 4 (Campaign Orchestrator Agent)** — `app/agents/campaign_orchestrator.py` retrieves live `BrandProfile` context from SQLite, reasons over marketing briefs via `GeminiService` structured JSON generation (`gemini-3.8-flash`), and returns Pydantic-validated `CampaignPlan` outputs. Specialized content/SEO agents, LangGraph workflows, MCP tools, backend APIs, social/CMS connectors, and the frontend remain **planned** for upcoming milestones.
 
 ---
 
@@ -97,8 +97,9 @@ Marketing-AI/
 
 1. **Milestone 1 — Project Setup (Done):** Modular folder structure, Python `venv`, `requirements.txt`, `.env.example`, `.gitignore`, and project documentation.
 2. **Milestone 2 — Gemini API Integration (Done):** `google-genai` SDK installation, secure `.env` loading via `python-dotenv`, reusable `app/services/gemini_service.py`, and live integration verification (`tests/test_gemini_integration.py`).
-3. **Milestone 3 — Database Setup & Brand Profile Management (Current):** SQLite engine/session setup (`app/database/`), `BrandProfile` SQLAlchemy model, repository/service separation (`brand_profile_repository.py` & `brand_profile_service.py`), Pydantic validation, and CRUD tests (`tests/test_brand_profile_db.py`, `tests/demo_brand_profile.py`).
-4. **Upcoming Milestones:** AI content agents, LangGraph workflows, MCP tooling, FastAPI endpoints, OAuth/CMS connectors, scheduling, analytics, and frontend UI.
+3. **Milestone 3 — Database Setup & Brand Profile Management (Done):** SQLite engine/session setup (`app/database/`), `BrandProfile` SQLAlchemy model, repository/service separation (`brand_profile_repository.py` & `brand_profile_service.py`), Pydantic validation, and CRUD tests (`tests/test_brand_profile_db.py`, `tests/demo_brand_profile.py`).
+4. **Milestone 4 — Campaign Orchestrator Agent (Current):** Structured campaign Pydantic schemas (`CampaignPlan`, `ContentRequirement`), brand-grounded reasoning via `app/agents/campaign_orchestrator.py`, unit tests with mocked Gemini (`tests/test_campaign_orchestrator.py`), and live orchestration demo (`tests/demo_campaign_orchestrator.py`).
+5. **Upcoming Milestones:** Specialized content/SEO agents, LangGraph workflows, MCP tooling, FastAPI endpoints, OAuth/CMS connectors, scheduling, analytics, and frontend UI.
 
 ---
 
@@ -120,8 +121,9 @@ Marketing-AI/
    ```powershell
    python tests/test_gemini_integration.py
    ```
-5. Run Brand Profile database unit tests and demo:
+5. Run unit tests and demonstrations:
    ```powershell
-   python -m unittest tests.test_brand_profile_db -v
+   python -m unittest discover -s tests -p "test_*.py" -v
    python tests/demo_brand_profile.py
+   python tests/demo_campaign_orchestrator.py
    ```
