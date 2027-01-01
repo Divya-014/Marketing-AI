@@ -4,7 +4,7 @@
 
 **Marketing AI** is an AI-powered social media and content automation platform designed for marketing teams to connect social media accounts and blog CMS platforms, maintain consistent brand guidelines, generate and adapt content with AI, manage multi-stage approval workflows, schedule automated publishing, and track post performance.
 
-> **Project Status:** **Milestone 6 (SEO Agent & Content Review Agent)** — `SEOAgent` (`app/agents/seo_agent.py`), hybrid `ContentReviewAgent` (`app/agents/content_review_agent.py`), and bounded `ContentImprovementWorkflow` (`app/agents/improvement_workflow.py`) are implemented alongside Milestones 1–5 (`CampaignOrchestratorAgent`, `BlogContentAgent`, `SocialMediaContentAgent`, SQLite `BrandProfile`, and `GeminiService`). LangGraph orchestration, MCP tools, backend APIs, publishing, scheduling, and the frontend remain **planned** for upcoming milestones.
+> **Project Status:** **Milestone 7 (LangGraph Workflow Orchestration)** — End-to-end stateful orchestration (`app/graph/`) connects `CampaignOrchestratorAgent`, `BlogContentAgent`, `SocialMediaContentAgent`, `SEOAgent`, and `ContentReviewAgent` with conditional revision routing, SQLite checkpointing (`langgraph-checkpoint-sqlite`), and `interrupt()`/`Command(resume=...)` human-in-the-loop approval. MCP tooling, FastAPI endpoints, OAuth/CMS publishing, scheduling, and the frontend remain **planned** for upcoming milestones.
 
 ---
 
@@ -52,7 +52,7 @@ Marketing teams manage content across multiple social channels and blog platform
 
 ## Target Technology Stack
 
-The following stack is used or planned across milestones (currently wired up: Python 3.10+, `python-dotenv`, `google-genai`, `SQLAlchemy`, and `pydantic`):
+The following stack is used or planned across milestones (currently wired up: Python 3.10+, `python-dotenv`, `google-genai`, `SQLAlchemy`, `pydantic`, `langgraph`, and `langgraph-checkpoint-sqlite`):
 
 - **Language & Runtime:** Python 3.10+
 - **AI / LLM:** Google Gemini API
@@ -87,7 +87,7 @@ Marketing-AI/
 │
 ├── .env.example         # Environment variable template (no real secrets)
 ├── .gitignore           # Excludes secrets, venv, caches, and local DB files
-├── requirements.txt     # Python dependencies (python-dotenv, google-genai, SQLAlchemy, pydantic)
+├── requirements.txt     # Python dependencies (python-dotenv, google-genai, SQLAlchemy, pydantic, langgraph)
 └── README.md            # Project documentation and roadmap
 ```
 
@@ -100,8 +100,9 @@ Marketing-AI/
 3. **Milestone 3 — Database Setup & Brand Profile Management (Done):** SQLite engine/session setup (`app/database/`), `BrandProfile` SQLAlchemy model, repository/service separation (`brand_profile_repository.py` & `brand_profile_service.py`), Pydantic validation, and CRUD tests (`tests/test_brand_profile_db.py`, `tests/demo_brand_profile.py`).
 4. **Milestone 4 — Campaign Orchestrator Agent (Done):** Structured campaign Pydantic schemas (`CampaignPlan`, `ContentRequirement`), brand-grounded reasoning via `app/agents/campaign_orchestrator.py`, unit tests with mocked Gemini (`tests/test_campaign_orchestrator.py`), and live orchestration demo (`tests/demo_campaign_orchestrator.py`).
 5. **Milestone 5 — AI Content Generation Agents (Done):** Centralized platform specifications (`app/agents/platform_config.py`), Pydantic content schemas (`BlogArticle`, `SocialMediaPost`), `BlogContentAgent`, `SocialMediaContentAgent`, sequential workflow integration (`app/agents/content_workflow.py`), unit tests (`tests/test_content_generation.py`), and live end-to-end demo (`tests/demo_content_generation.py`).
-6. **Milestone 6 — SEO Agent & Content Review Agent (Current):** `SEOAgent` (`app/agents/seo_agent.py`), hybrid deterministic + Gemini `ContentReviewAgent` (`app/agents/content_review_agent.py`), bounded revision loop (`app/agents/improvement_workflow.py`), unit tests (`tests/test_seo_and_review.py`), and live demo (`tests/demo_seo_and_review.py`).
-7. **Upcoming Milestones:** LangGraph multi-agent orchestration, MCP tooling, FastAPI endpoints, OAuth/CMS connectors, scheduling, analytics, and frontend UI.
+6. **Milestone 6 — SEO Agent & Content Review Agent (Done):** `SEOAgent` (`app/agents/seo_agent.py`), hybrid deterministic + Gemini `ContentReviewAgent` (`app/agents/content_review_agent.py`), bounded revision loop (`app/agents/improvement_workflow.py`), unit tests (`tests/test_seo_and_review.py`), and live demo (`tests/demo_seo_and_review.py`).
+7. **Milestone 7 — LangGraph Workflow Orchestration (Current):** Typed `MarketingWorkflowState` (`app/graph/state.py`), modular graph nodes (`app/graph/nodes.py`), conditional routing & `SqliteSaver` checkpointing (`app/graph/workflow.py`), `interrupt()` human approval pause/resume, unit tests (`tests/test_langgraph_workflow.py`), and live demo (`tests/demo_langgraph_workflow.py`).
+8. **Upcoming Milestones:** MCP tooling, FastAPI endpoints, OAuth/CMS connectors, scheduling, analytics, and frontend UI.
 
 ---
 
@@ -130,4 +131,5 @@ Marketing-AI/
    python tests/demo_campaign_orchestrator.py
    python tests/demo_content_generation.py
    python tests/demo_seo_and_review.py
+   python tests/demo_langgraph_workflow.py
    ```
