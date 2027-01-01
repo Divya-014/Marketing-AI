@@ -75,8 +75,27 @@ class SocialMediaContentAgent:
         plan: CampaignPlan,
         brand_context: dict[str, Any],
         spec: PlatformSpec,
+        *,
+        revision_feedback: Optional[str] = None,
+        previous_draft: Optional[SocialMediaPost | dict[str, Any]] = None,
     ) -> str:
         """Construct a platform-specific prompt using centralized PlatformSpec rules."""
+        revision_block = ""
+        if revision_feedback and revision_feedback.strip():
+            prev_json = ""
+            if previous_draft is not None:
+                prev_payload = (
+                    previous_draft.model_dump()
+                    if isinstance(previous_draft, SocialMediaPost)
+                    else previous_draft
+                )
+                prev_json = f"\nPREVIOUS DRAFT (JSON):\n{json.dumps(prev_payload, indent=2)}\n"
+            revision_block = (
+                f"{prev_json}\n"
+                f"REVISION FEEDBACK TO ADDRESS:\n{revision_feedback.strip()}\n"
+                f"- Fix every issue while keeping post_text <= {spec.max_characters} characters.\n"
+            )
+
         return (
             f"Generate a ready-to-review {spec.name} post for the campaign and brand below.\n\n"
             f"PLATFORM RULES ({spec.name}):\n"
@@ -93,6 +112,7 @@ class SocialMediaContentAgent:
             f"- Keep post_text strictly <= {spec.max_characters} characters.\n"
             "- Prefer brand preferred_hashtags and keywords where natural.\n"
             "- NEVER include any prohibited_words_or_topics."
+            f"{revision_block}"
         )
 
     def generate_post(
@@ -102,6 +122,8 @@ class SocialMediaContentAgent:
         platform: str,
         *,
         model_name: Optional[str] = None,
+        revision_feedback: Optional[str] = None,
+        previous_draft: Optional[SocialMediaPost | dict[str, Any]] = None,
     ) -> SocialMediaPost:
         """Generate and validate a single social media post for the specified platform."""
         validated_plan = self._validate_campaign_plan(campaign_plan)
@@ -111,7 +133,13 @@ class SocialMediaContentAgent:
             raise AgentInputError(str(exc)) from exc
 
         brand_context = resolve_brand_context(brand_profile, self._brand_service)
-        prompt = self.build_prompt(validated_plan, brand_context, spec)
+        prompt = self.build_prompt(
+            validated_plan,
+            brand_context,
+            spec,
+            revision_feedback=revision_feedback,
+            previous_draft=previous_draft,
+        )
 
         gemini = self._get_gemini_service()
         try:

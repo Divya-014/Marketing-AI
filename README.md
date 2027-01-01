@@ -4,7 +4,7 @@
 
 **Marketing AI** is an AI-powered social media and content automation platform designed for marketing teams to connect social media accounts and blog CMS platforms, maintain consistent brand guidelines, generate and adapt content with AI, manage multi-stage approval workflows, schedule automated publishing, and track post performance.
 
-> **Project Status:** **Milestone 5 (AI Content Generation Agents)** — `BlogContentAgent`, `SocialMediaContentAgent` (`LinkedIn`, `Instagram`, `Facebook`, `X`), centralized platform constraints (`app/agents/platform_config.py`), and sequential workflow integration (`app/agents/content_workflow.py`) are implemented alongside Milestone 4's `CampaignOrchestratorAgent` and Milestone 3's SQLite `BrandProfile` management. SEO/review agents, LangGraph, MCP tools, backend APIs, publishing, scheduling, and the frontend remain **planned** for upcoming milestones.
+> **Project Status:** **Milestone 6 (SEO Agent & Content Review Agent)** — `SEOAgent` (`app/agents/seo_agent.py`), hybrid `ContentReviewAgent` (`app/agents/content_review_agent.py`), and bounded `ContentImprovementWorkflow` (`app/agents/improvement_workflow.py`) are implemented alongside Milestones 1–5 (`CampaignOrchestratorAgent`, `BlogContentAgent`, `SocialMediaContentAgent`, SQLite `BrandProfile`, and `GeminiService`). LangGraph orchestration, MCP tools, backend APIs, publishing, scheduling, and the frontend remain **planned** for upcoming milestones.
 
 ---
 
@@ -99,8 +99,9 @@ Marketing-AI/
 2. **Milestone 2 — Gemini API Integration (Done):** `google-genai` SDK installation, secure `.env` loading via `python-dotenv`, reusable `app/services/gemini_service.py`, and live integration verification (`tests/test_gemini_integration.py`).
 3. **Milestone 3 — Database Setup & Brand Profile Management (Done):** SQLite engine/session setup (`app/database/`), `BrandProfile` SQLAlchemy model, repository/service separation (`brand_profile_repository.py` & `brand_profile_service.py`), Pydantic validation, and CRUD tests (`tests/test_brand_profile_db.py`, `tests/demo_brand_profile.py`).
 4. **Milestone 4 — Campaign Orchestrator Agent (Done):** Structured campaign Pydantic schemas (`CampaignPlan`, `ContentRequirement`), brand-grounded reasoning via `app/agents/campaign_orchestrator.py`, unit tests with mocked Gemini (`tests/test_campaign_orchestrator.py`), and live orchestration demo (`tests/demo_campaign_orchestrator.py`).
-5. **Milestone 5 — AI Content Generation Agents (Current):** Centralized platform specifications (`app/agents/platform_config.py`), Pydantic content schemas (`BlogArticle`, `SocialMediaPost`), `BlogContentAgent`, `SocialMediaContentAgent`, sequential workflow integration (`app/agents/content_workflow.py`), unit tests (`tests/test_content_generation.py`), and live end-to-end demo (`tests/demo_content_generation.py`).
-6. **Upcoming Milestones:** SEO/review agents, LangGraph workflows, MCP tooling, FastAPI endpoints, OAuth/CMS connectors, scheduling, analytics, and frontend UI.
+5. **Milestone 5 — AI Content Generation Agents (Done):** Centralized platform specifications (`app/agents/platform_config.py`), Pydantic content schemas (`BlogArticle`, `SocialMediaPost`), `BlogContentAgent`, `SocialMediaContentAgent`, sequential workflow integration (`app/agents/content_workflow.py`), unit tests (`tests/test_content_generation.py`), and live end-to-end demo (`tests/demo_content_generation.py`).
+6. **Milestone 6 — SEO Agent & Content Review Agent (Current):** `SEOAgent` (`app/agents/seo_agent.py`), hybrid deterministic + Gemini `ContentReviewAgent` (`app/agents/content_review_agent.py`), bounded revision loop (`app/agents/improvement_workflow.py`), unit tests (`tests/test_seo_and_review.py`), and live demo (`tests/demo_seo_and_review.py`).
+7. **Upcoming Milestones:** LangGraph multi-agent orchestration, MCP tooling, FastAPI endpoints, OAuth/CMS connectors, scheduling, analytics, and frontend UI.
 
 ---
 
@@ -128,4 +129,5 @@ Marketing-AI/
    python tests/demo_brand_profile.py
    python tests/demo_campaign_orchestrator.py
    python tests/demo_content_generation.py
+   python tests/demo_seo_and_review.py
    ```
