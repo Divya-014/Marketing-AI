@@ -16,6 +16,7 @@ from app.agents.social_generator import SocialMediaContentAgent
 from app.graph.state import MarketingWorkflowState
 from app.services.brand_profile_service import BrandProfileService
 from app.services.gemini_service import GeminiService
+from app.tools.mcp_client import MCPClientError, MCPPublishingClient
 
 
 def _failure_update(node_name: str, exc: Exception) -> dict[str, Any]:
@@ -56,6 +57,7 @@ def build_workflow_nodes(
     social_agent: Optional[SocialMediaContentAgent] = None,
     seo_agent: Optional[SEOAgent] = None,
     review_agent: Optional[ContentReviewAgent] = None,
+    mcp_client: Optional[MCPPublishingClient] = None,
 ) -> dict[str, Callable[[MarketingWorkflowState], dict[str, Any]]]:
     """Construct LangGraph node callables backed by existing modular agents."""
     brand_service = brand_profile_service or BrandProfileService()
@@ -79,6 +81,7 @@ def build_workflow_nodes(
         gemini_service=gemini_service,
         brand_profile_service=brand_service,
     )
+    publisher_client = mcp_client or MCPPublishingClient()
 
     def campaign_planning_node(state: MarketingWorkflowState) -> dict[str, Any]:
         """Step 1: Retrieve BrandProfile and produce a validated CampaignPlan."""
@@ -96,6 +99,7 @@ def build_workflow_nodes(
                 "max_revisions": int(state.get("max_revisions", 2)),
                 "revision_count": int(state.get("revision_count", 0)),
                 "approval_status": "pending",
+                "publishing_status": "not_started",
                 "workflow_status": "planned",
                 "error_info": None,
             }
@@ -340,8 +344,102 @@ def build_workflow_nodes(
             }
         return {
             "approval_status": "rejected",
+            "publishing_status": "skipped_unapproved",
             "workflow_status": "rejected",
             "human_decision": human_decision_record,
+        }
+
+    def publishing_node(state: MarketingWorkflowState) -> dict[str, Any]:
+        """Step 7: Publish human-approved content through MCP tools with partial-failure isolation."""
+        if state.get("approval_status") != "approved":
+            return {
+                "publishing_status": "skipped_unapproved",
+                "workflow_status": "failed",
+                "error_info": {
+                    "node": "publishing",
+                    "error_type": "ApprovalRequiredError",
+                    "message": "Publishing blocked: content has not received human approval.",
+                },
+            }
+
+        blog_dict = state.get("blog_content")
+        social_list = list(state.get("social_media_content") or [])
+        seo_dict = state.get("seo_analysis") or {}
+        blog_slug = str(seo_dict.get("suggested_url_slug", "")).strip()
+
+        try:
+            mcp_output = publisher_client.publish_campaign_assets(
+                blog_article=blog_dict,
+                social_posts=social_list,
+                blog_slug=blog_slug,
+            )
+        except MCPClientError as exc:
+            return {
+                "publishing_status": "failed",
+                "publishing_results": {
+                    "discovered_tools": [],
+                    "blog": None,
+                    "social": {},
+                },
+                "workflow_status": "failed",
+                "error_info": {
+                    "node": "publishing",
+                    "error_type": type(exc).__name__,
+                    "message": str(exc),
+                },
+            }
+
+        outcomes: list[dict[str, Any]] = []
+        if mcp_output.get("blog") is not None:
+            outcomes.append(mcp_output["blog"])
+        for social_res in (mcp_output.get("social") or {}).values():
+            outcomes.append(social_res)
+
+        if not outcomes:
+            return {
+                "publishing_results": mcp_output,
+                "publishing_status": "failed",
+                "workflow_status": "failed",
+                "error_info": {
+                    "node": "publishing",
+                    "error_type": "EmptyPublishTargetsError",
+                    "message": "No blog or social assets were available to publish.",
+                },
+            }
+
+        succeeded = [o for o in outcomes if o.get("status") in ("published", "simulated")]
+        failed = [o for o in outcomes if o.get("status") == "failed"]
+
+        if failed and succeeded:
+            pub_status = "partially_published"
+            wf_status = "partially_published"
+            err_info: Optional[dict[str, Any]] = {
+                "node": "publishing",
+                "error_type": "PartialPublishFailure",
+                "message": (
+                    f"{len(succeeded)} asset(s) succeeded, {len(failed)} failed: "
+                    + "; ".join(f"{f.get('platform')}: {f.get('message')}" for f in failed)
+                ),
+            }
+        elif failed and not succeeded:
+            pub_status = "failed"
+            wf_status = "failed"
+            err_info = {
+                "node": "publishing",
+                "error_type": "PublishFailed",
+                "message": "; ".join(f"{f.get('platform')}: {f.get('message')}" for f in failed),
+            }
+        else:
+            all_simulated = all(bool(o.get("is_simulated")) for o in succeeded)
+            pub_status = "simulated" if all_simulated else "published"
+            wf_status = "simulated_published" if all_simulated else "published"
+            err_info = None
+
+        return {
+            "publishing_results": mcp_output,
+            "publishing_status": pub_status,
+            "workflow_status": wf_status,
+            "error_info": err_info,
         }
 
     return {
@@ -352,4 +450,5 @@ def build_workflow_nodes(
         "revision_handling": revision_handling_node,
         "manual_attention": manual_attention_node,
         "human_approval": human_approval_node,
+        "publishing": publishing_node,
     }

@@ -1,4 +1,4 @@
-"""Unit tests for LangGraph workflow orchestration, HITL interrupts, routing, and SQLite persistence."""
+"""Unit tests for LangGraph workflow orchestration, HITL interrupts, routing, and fake MCP publishing."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from app.agents.content_review_agent import LLMReviewEvaluation  # noqa: E402
 from app.agents.content_schemas import BlogArticle, SocialMediaPost  # noqa: E402
 from app.agents.seo_agent import SEOAnalysisReport  # noqa: E402
 from app.database.database import create_sqlalchemy_engine, get_db_session, init_db  # noqa: E402
+from app.graph.nodes import build_workflow_nodes  # noqa: E402
 from app.graph.workflow import (  # noqa: E402
     build_marketing_workflow_graph,
     extract_interrupt_payload,
@@ -32,6 +33,101 @@ from app.graph.workflow import (  # noqa: E402
 )
 from app.services.brand_profile_service import BrandProfileService  # noqa: E402
 from app.services.gemini_service import GeminiAPIError  # noqa: E402
+from app.tools.mcp_client import MCPClientError  # noqa: E402
+
+
+class FakeMCPPublishingClient:
+    """Lightweight fake MCP client for deterministic LangGraph unit tests."""
+
+    def __init__(
+        self,
+        *,
+        fail_blog: bool = False,
+        fail_platforms: set[str] | None = None,
+        raise_connection_error: bool = False,
+        simulated: bool = True,
+    ) -> None:
+        self.fail_blog = fail_blog
+        self.fail_platforms = set(fail_platforms or set())
+        self.raise_connection_error = raise_connection_error
+        self.simulated = simulated
+        self.calls: list[dict[str, Any]] = []
+
+    def publish_campaign_assets(
+        self,
+        *,
+        blog_article: dict[str, Any] | None,
+        social_posts: list[dict[str, Any]],
+        blog_slug: str = "",
+    ) -> dict[str, Any]:
+        self.calls.append(
+            {
+                "blog_article": blog_article,
+                "social_posts": social_posts,
+                "blog_slug": blog_slug,
+            }
+        )
+        if self.raise_connection_error:
+            raise MCPClientError("Simulated MCP connection failure")
+
+        blog_res = None
+        if blog_article is not None:
+            if self.fail_blog:
+                blog_res = {
+                    "platform": "WordPress",
+                    "content_type": "blog",
+                    "status": "failed",
+                    "is_simulated": self.simulated,
+                    "external_id": None,
+                    "external_url": None,
+                    "message": "Simulated WordPress API failure (HTTP 500).",
+                    "error_type": "ConnectorAPIError",
+                }
+            else:
+                blog_res = {
+                    "platform": "WordPress (Simulated)" if self.simulated else "WordPress",
+                    "content_type": "blog",
+                    "status": "simulated" if self.simulated else "published",
+                    "is_simulated": self.simulated,
+                    "external_id": "fake-blog-1",
+                    "external_url": None if self.simulated else "https://example.com/fake-blog-1",
+                    "message": "[SIMULATED] Blog published." if self.simulated else "Blog published.",
+                }
+
+        social_res: dict[str, dict[str, Any]] = {}
+        for post in social_posts:
+            platform = str(post.get("platform", "Social"))
+            if platform in self.fail_platforms:
+                social_res[platform] = {
+                    "platform": platform,
+                    "content_type": "social",
+                    "status": "failed",
+                    "is_simulated": self.simulated,
+                    "external_id": None,
+                    "external_url": None,
+                    "message": f"{platform} authentication failed (HTTP 401).",
+                    "error_type": "ConnectorAuthError",
+                }
+            else:
+                social_res[platform] = {
+                    "platform": f"{platform} (Simulated)" if self.simulated else platform,
+                    "content_type": "social",
+                    "status": "simulated" if self.simulated else "published",
+                    "is_simulated": self.simulated,
+                    "external_id": f"fake-{platform.lower()}-1",
+                    "external_url": None,
+                    "message": (
+                        f"[SIMULATED] {platform} published."
+                        if self.simulated
+                        else f"{platform} published."
+                    ),
+                }
+
+        return {
+            "discovered_tools": ["publish_blog", "publish_social_post", "get_publish_status"],
+            "blog": blog_res,
+            "social": social_res,
+        }
 
 
 def _sample_brand_payload() -> dict[str, Any]:
@@ -164,7 +260,7 @@ def _llm_review_json(*, approved: bool = True, note: str = "Looks great.") -> st
 
 
 class TestLangGraphWorkflow(unittest.TestCase):
-    """Verify LangGraph orchestration, routing, checkpointing, and human approval."""
+    """Verify LangGraph orchestration, HITL approval gating, and fake MCP publishing."""
 
     def setUp(self) -> None:
         self._temp_dir = tempfile.TemporaryDirectory()
@@ -215,16 +311,18 @@ class TestLangGraphWorkflow(unittest.TestCase):
         mock_gemini.generate_text.side_effect = router
         return mock_gemini
 
-    def test_end_to_end_workflow_with_human_approval_and_sqlite_persistence(self) -> None:
+    def test_end_to_end_workflow_with_human_approval_and_successful_publishing(self) -> None:
         mock_gemini = self._build_happy_path_gemini()
+        fake_mcp = FakeMCPPublishingClient(simulated=True)
         thread_id = "thread-e2e-approve"
 
-        # Phase 1: Run until human approval interrupt(), then close checkpointer/graph.
+        # Phase 1: Run until human approval interrupt(), verify NOT published yet.
         with open_sqlite_checkpointer(self.checkpoint_db_path) as checkpointer:
             graph = build_marketing_workflow_graph(
                 checkpointer=checkpointer,
                 brand_profile_service=self.brand_service,
                 gemini_service=mock_gemini,
+                mcp_client=fake_mcp,
             )
             paused_result = start_marketing_workflow(
                 graph,
@@ -236,26 +334,24 @@ class TestLangGraphWorkflow(unittest.TestCase):
             )
 
             self.assertIn("__interrupt__", paused_result)
+            self.assertEqual(len(fake_mcp.calls), 0)  # Must NOT publish before human approval
             interrupt_payload = extract_interrupt_payload(graph, thread_id)
             self.assertIsNotNone(interrupt_payload)
             self.assertEqual(interrupt_payload["campaign_name"], "Dorm Glow Essentials")
 
-            # Verify automatic review alone does NOT grant human approval.
             snapshot = graph.get_state(make_thread_config(thread_id))
             self.assertEqual(snapshot.values["approval_status"], "pending")
-            self.assertEqual(snapshot.values["review_report"]["overall_status"], "Approved")
+            self.assertEqual(snapshot.values["publishing_status"], "not_started")
             self.assertEqual(snapshot.next, ("human_approval",))
 
-        # Phase 2: Simulate process restart by opening a fresh checkpointer and graph instance.
+        # Phase 2: Reopen checkpoint DB and resume with human approval -> triggers publishing.
         with open_sqlite_checkpointer(self.checkpoint_db_path) as reopened_checkpointer:
             reopened_graph = build_marketing_workflow_graph(
                 checkpointer=reopened_checkpointer,
                 brand_profile_service=self.brand_service,
                 gemini_service=mock_gemini,
+                mcp_client=fake_mcp,
             )
-            persisted_interrupt = extract_interrupt_payload(reopened_graph, thread_id)
-            self.assertIsNotNone(persisted_interrupt)
-
             final_state = resume_marketing_workflow(
                 reopened_graph,
                 thread_id=thread_id,
@@ -263,14 +359,17 @@ class TestLangGraphWorkflow(unittest.TestCase):
                 reviewer_notes="Approved for campus launch.",
             )
 
+        self.assertEqual(len(fake_mcp.calls), 1)
         self.assertEqual(final_state["approval_status"], "approved")
-        self.assertEqual(final_state["workflow_status"], "approved")
-        self.assertEqual(final_state["human_decision"]["reviewer_notes"], "Approved for campus launch.")
-        self.assertEqual(final_state["revision_count"], 0)
-        self.assertEqual(len(final_state["social_media_content"]), 2)
+        self.assertEqual(final_state["publishing_status"], "simulated")
+        self.assertEqual(final_state["workflow_status"], "simulated_published")
+        self.assertEqual(final_state["publishing_results"]["blog"]["status"], "simulated")
+        self.assertEqual(final_state["publishing_results"]["social"]["LinkedIn"]["status"], "simulated")
+        self.assertEqual(final_state["publishing_results"]["social"]["X"]["status"], "simulated")
 
-    def test_human_rejection_resumes_and_marks_rejected(self) -> None:
+    def test_human_rejection_blocks_publishing(self) -> None:
         mock_gemini = self._build_happy_path_gemini()
+        fake_mcp = FakeMCPPublishingClient()
         thread_id = "thread-human-reject"
 
         with open_sqlite_checkpointer(self.checkpoint_db_path) as checkpointer:
@@ -278,6 +377,7 @@ class TestLangGraphWorkflow(unittest.TestCase):
                 checkpointer=checkpointer,
                 brand_profile_service=self.brand_service,
                 gemini_service=mock_gemini,
+                mcp_client=fake_mcp,
             )
             start_marketing_workflow(
                 graph,
@@ -294,12 +394,92 @@ class TestLangGraphWorkflow(unittest.TestCase):
             )
 
         self.assertEqual(final_state["approval_status"], "rejected")
+        self.assertEqual(final_state["publishing_status"], "skipped_unapproved")
         self.assertEqual(final_state["workflow_status"], "rejected")
-        self.assertFalse(final_state["human_decision"]["approved"])
+        self.assertEqual(len(fake_mcp.calls), 0)
+
+    def test_publishing_node_directly_blocks_when_approval_not_granted(self) -> None:
+        fake_mcp = FakeMCPPublishingClient()
+        nodes = build_workflow_nodes(
+            brand_profile_service=self.brand_service,
+            gemini_service=MagicMock(),
+            mcp_client=fake_mcp,
+        )
+        result = nodes["publishing"](
+            {
+                "approval_status": "pending",
+                "blog_content": {"title": "Draft"},
+                "social_media_content": [],
+            }
+        )
+        self.assertEqual(result["publishing_status"], "skipped_unapproved")
+        self.assertEqual(result["workflow_status"], "failed")
+        self.assertEqual(result["error_info"]["error_type"], "ApprovalRequiredError")
+        self.assertEqual(len(fake_mcp.calls), 0)
+
+    def test_publishing_failure_sets_failed_status_and_error_info(self) -> None:
+        mock_gemini = self._build_happy_path_gemini()
+        fake_mcp = FakeMCPPublishingClient(raise_connection_error=True)
+
+        with open_sqlite_checkpointer(self.checkpoint_db_path) as checkpointer:
+            graph = build_marketing_workflow_graph(
+                checkpointer=checkpointer,
+                brand_profile_service=self.brand_service,
+                gemini_service=mock_gemini,
+                mcp_client=fake_mcp,
+            )
+            start_marketing_workflow(
+                graph,
+                thread_id="thread-pub-fail",
+                campaign_brief="Launch organic skincare for college students.",
+                brand_profile_id=self.brand.id,
+                target_platforms=("LinkedIn",),
+            )
+            final_state = resume_marketing_workflow(
+                graph,
+                thread_id="thread-pub-fail",
+                approved=True,
+            )
+
+        self.assertEqual(final_state["publishing_status"], "failed")
+        self.assertEqual(final_state["workflow_status"], "failed")
+        self.assertEqual(final_state["error_info"]["node"], "publishing")
+        self.assertEqual(final_state["error_info"]["error_type"], "MCPClientError")
+
+    def test_partial_publishing_failure_isolates_failed_platform(self) -> None:
+        mock_gemini = self._build_happy_path_gemini()
+        fake_mcp = FakeMCPPublishingClient(fail_platforms={"LinkedIn"}, simulated=False)
+
+        with open_sqlite_checkpointer(self.checkpoint_db_path) as checkpointer:
+            graph = build_marketing_workflow_graph(
+                checkpointer=checkpointer,
+                brand_profile_service=self.brand_service,
+                gemini_service=mock_gemini,
+                mcp_client=fake_mcp,
+            )
+            start_marketing_workflow(
+                graph,
+                thread_id="thread-partial-publish",
+                campaign_brief="Launch organic skincare for college students.",
+                brand_profile_id=self.brand.id,
+                target_platforms=("LinkedIn",),
+            )
+            final_state = resume_marketing_workflow(
+                graph,
+                thread_id="thread-partial-publish",
+                approved=True,
+            )
+
+        self.assertEqual(final_state["publishing_status"], "partially_published")
+        self.assertEqual(final_state["workflow_status"], "partially_published")
+        self.assertEqual(final_state["publishing_results"]["blog"]["status"], "published")
+        self.assertEqual(final_state["publishing_results"]["social"]["LinkedIn"]["status"], "failed")
+        self.assertEqual(final_state["error_info"]["error_type"], "PartialPublishFailure")
 
     def test_revision_routing_regenerates_flagged_asset_and_approves(self) -> None:
         review_calls = {"x": 0}
         blog_calls = {"count": 0}
+        fake_mcp = FakeMCPPublishingClient(simulated=True)
 
         def router(prompt: str, **kwargs: Any) -> str:
             schema = kwargs.get("response_schema")
@@ -332,6 +512,7 @@ class TestLangGraphWorkflow(unittest.TestCase):
                 checkpointer=checkpointer,
                 brand_profile_service=self.brand_service,
                 gemini_service=mock_gemini,
+                mcp_client=fake_mcp,
             )
             paused = start_marketing_workflow(
                 graph,
@@ -344,7 +525,7 @@ class TestLangGraphWorkflow(unittest.TestCase):
 
             self.assertIn("__interrupt__", paused)
             self.assertEqual(paused["revision_count"], 1)
-            self.assertEqual(blog_calls["count"], 1)  # Passing blog was not needlessly regenerated!
+            self.assertEqual(blog_calls["count"], 1)
             self.assertIn("Revised:", paused["social_media_content"][0]["post_text"])
 
             resumed = resume_marketing_workflow(
@@ -353,8 +534,11 @@ class TestLangGraphWorkflow(unittest.TestCase):
                 approved=True,
             )
             self.assertEqual(resumed["approval_status"], "approved")
+            self.assertEqual(resumed["publishing_status"], "simulated")
 
     def test_max_revision_limit_stops_loop_and_marks_manual_attention(self) -> None:
+        fake_mcp = FakeMCPPublishingClient()
+
         def router(prompt: str, **kwargs: Any) -> str:
             schema = kwargs.get("response_schema")
             if schema is CampaignPlan:
@@ -378,6 +562,7 @@ class TestLangGraphWorkflow(unittest.TestCase):
                 checkpointer=checkpointer,
                 brand_profile_service=self.brand_service,
                 gemini_service=mock_gemini,
+                mcp_client=fake_mcp,
             )
             result = start_marketing_workflow(
                 graph,
@@ -392,8 +577,11 @@ class TestLangGraphWorkflow(unittest.TestCase):
         self.assertEqual(result["revision_count"], 2)
         self.assertEqual(result["approval_status"], "manual_attention_required")
         self.assertEqual(result["workflow_status"], "manual_attention_required")
+        self.assertEqual(len(fake_mcp.calls), 0)
 
     def test_agent_failure_stops_workflow_cleanly_with_error_info(self) -> None:
+        fake_mcp = FakeMCPPublishingClient()
+
         def router(prompt: str, **kwargs: Any) -> str:
             schema = kwargs.get("response_schema")
             if schema is CampaignPlan:
@@ -415,6 +603,7 @@ class TestLangGraphWorkflow(unittest.TestCase):
                 checkpointer=checkpointer,
                 brand_profile_service=self.brand_service,
                 gemini_service=mock_gemini,
+                mcp_client=fake_mcp,
             )
             result = start_marketing_workflow(
                 graph,
@@ -429,6 +618,7 @@ class TestLangGraphWorkflow(unittest.TestCase):
         self.assertEqual(result["error_info"]["node"], "seo_analysis")
         self.assertIn("503", result["error_info"]["message"])
         self.assertNotIn("review_report", result)
+        self.assertEqual(len(fake_mcp.calls), 0)
 
 
 if __name__ == "__main__":

@@ -23,9 +23,11 @@ class MarketingWorkflowState(TypedDict, total=False):
     review_report: dict[str, Any]
     revision_feedback: Optional[str]
 
-    # Revision, governance, and workflow lifecycle tracking
+    # Revision, governance, publishing, and workflow lifecycle tracking
     revision_count: int
     approval_status: str
     human_decision: Optional[dict[str, Any]]
+    publishing_results: Optional[dict[str, Any]]
+    publishing_status: str
     workflow_status: str
     error_info: Optional[dict[str, Any]]

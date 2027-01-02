@@ -4,7 +4,7 @@
 
 **Marketing AI** is an AI-powered social media and content automation platform designed for marketing teams to connect social media accounts and blog CMS platforms, maintain consistent brand guidelines, generate and adapt content with AI, manage multi-stage approval workflows, schedule automated publishing, and track post performance.
 
-> **Project Status:** **Milestone 7 (LangGraph Workflow Orchestration)** — End-to-end stateful orchestration (`app/graph/`) connects `CampaignOrchestratorAgent`, `BlogContentAgent`, `SocialMediaContentAgent`, `SEOAgent`, and `ContentReviewAgent` with conditional revision routing, SQLite checkpointing (`langgraph-checkpoint-sqlite`), and `interrupt()`/`Command(resume=...)` human-in-the-loop approval. MCP tooling, FastAPI endpoints, OAuth/CMS publishing, scheduling, and the frontend remain **planned** for upcoming milestones.
+> **Project Status:** **Milestone 8 (MCP Integration & Publishing Tools)** — An official `mcp` (`2.3.0`) Streamable HTTP MCP server (`app/tools/mcp_publishing_server.py`), `MCPPublishingClient` (`app/tools/mcp_client.py`), modular WordPress/LinkedIn/Mock connectors (`app/services/connectors/`), and post-approval LangGraph publishing (`app/graph/`) are implemented. Scheduling, analytics dashboards, and the frontend remain **planned** for upcoming milestones.
 
 ---
 
@@ -52,7 +52,7 @@ Marketing teams manage content across multiple social channels and blog platform
 
 ## Target Technology Stack
 
-The following stack is used or planned across milestones (currently wired up: Python 3.10+, `python-dotenv`, `google-genai`, `SQLAlchemy`, `pydantic`, `langgraph`, and `langgraph-checkpoint-sqlite`):
+The following stack is used or planned across milestones (currently wired up: Python 3.10+, `python-dotenv`, `google-genai`, `SQLAlchemy`, `pydantic`, `langgraph`, `langgraph-checkpoint-sqlite`, `mcp` 2.x Streamable HTTP, and `requests`):
 
 - **Language & Runtime:** Python 3.10+
 - **AI / LLM:** Google Gemini API
@@ -87,7 +87,7 @@ Marketing-AI/
 │
 ├── .env.example         # Environment variable template (no real secrets)
 ├── .gitignore           # Excludes secrets, venv, caches, and local DB files
-├── requirements.txt     # Python dependencies (python-dotenv, google-genai, SQLAlchemy, pydantic, langgraph)
+├── requirements.txt     # Python dependencies (Gemini, SQLAlchemy, LangGraph, MCP, requests)
 └── README.md            # Project documentation and roadmap
 ```
 
@@ -101,8 +101,9 @@ Marketing-AI/
 4. **Milestone 4 — Campaign Orchestrator Agent (Done):** Structured campaign Pydantic schemas (`CampaignPlan`, `ContentRequirement`), brand-grounded reasoning via `app/agents/campaign_orchestrator.py`, unit tests with mocked Gemini (`tests/test_campaign_orchestrator.py`), and live orchestration demo (`tests/demo_campaign_orchestrator.py`).
 5. **Milestone 5 — AI Content Generation Agents (Done):** Centralized platform specifications (`app/agents/platform_config.py`), Pydantic content schemas (`BlogArticle`, `SocialMediaPost`), `BlogContentAgent`, `SocialMediaContentAgent`, sequential workflow integration (`app/agents/content_workflow.py`), unit tests (`tests/test_content_generation.py`), and live end-to-end demo (`tests/demo_content_generation.py`).
 6. **Milestone 6 — SEO Agent & Content Review Agent (Done):** `SEOAgent` (`app/agents/seo_agent.py`), hybrid deterministic + Gemini `ContentReviewAgent` (`app/agents/content_review_agent.py`), bounded revision loop (`app/agents/improvement_workflow.py`), unit tests (`tests/test_seo_and_review.py`), and live demo (`tests/demo_seo_and_review.py`).
-7. **Milestone 7 — LangGraph Workflow Orchestration (Current):** Typed `MarketingWorkflowState` (`app/graph/state.py`), modular graph nodes (`app/graph/nodes.py`), conditional routing & `SqliteSaver` checkpointing (`app/graph/workflow.py`), `interrupt()` human approval pause/resume, unit tests (`tests/test_langgraph_workflow.py`), and live demo (`tests/demo_langgraph_workflow.py`).
-8. **Upcoming Milestones:** MCP tooling, FastAPI endpoints, OAuth/CMS connectors, scheduling, analytics, and frontend UI.
+7. **Milestone 7 — LangGraph Workflow Orchestration (Done):** Typed `MarketingWorkflowState` (`app/graph/state.py`), modular graph nodes (`app/graph/nodes.py`), conditional routing & `SqliteSaver` checkpointing (`app/graph/workflow.py`), `interrupt()` human approval pause/resume, unit tests (`tests/test_langgraph_workflow.py`), and live demo (`tests/demo_langgraph_workflow.py`).
+8. **Milestone 8 — MCP Integration & Publishing Tools (Current):** Official `mcp` Streamable HTTP server (`app/tools/mcp_publishing_server.py`), `MCPPublishingClient` (`app/tools/mcp_client.py`), WordPress REST & LinkedIn Posts API connectors plus clearly labeled simulated connectors (`app/services/connectors/`), post-approval LangGraph publishing node, and automated tests (`tests/test_mcp_publishing.py`).
+9. **Upcoming Milestones:** Scheduling & retry jobs, analytics ingestion, FastAPI endpoints, and frontend UI.
 
 ---
 
@@ -132,4 +133,39 @@ Marketing-AI/
    python tests/demo_content_generation.py
    python tests/demo_seo_and_review.py
    python tests/demo_langgraph_workflow.py
+   ```
+
+---
+
+## MCP Publishing Architecture & Local Usage (Milestone 8)
+
+### Server, Client, and LangGraph Responsibilities
+- **MCP Publishing Server (`app/tools/mcp_publishing_server.py`):** Standalone `MCPServer` (Streamable HTTP transport, default `http://127.0.0.1:8001/mcp`) exposing:
+  - `publish_blog` — Validates blog fields and delegates to `WordPressConnector` or `MockBlogPublisherConnector`.
+  - `publish_social_post` — Validates social fields and delegates to `LinkedInConnector` or `MockSocialPublisherConnector`.
+  - `get_publish_status` — Queries real post status or the local simulated publish registry.
+- **MCP Client (`app/tools/mcp_client.py`):** `MCPPublishingClient` connects over `streamable_http_client`, discovers tools dynamically via `list_tools()`, and handles timeouts/connection errors cleanly. (Unit tests in `tests/test_langgraph_workflow.py` use a lightweight `FakeMCPPublishingClient`.)
+- **LangGraph App (`app/graph/`):** `publishing_node` executes **only** after `human_approval` sets `approval_status == "approved"` and isolates partial platform failures (`publishing_status="partially_published"`).
+
+### Connector Configuration & Environment Variables
+Set in your local `.env` (never commit `.env`):
+- `CONNECTOR_MODE=mock` (clearly labeled simulated publishing, `is_simulated=True`) or `real`
+- `WORDPRESS_SITE_URL`, `WORDPRESS_USERNAME`, `WORDPRESS_APP_PASSWORD` (for `CONNECTOR_MODE=real`)
+- `LINKEDIN_ACCESS_TOKEN`, `LINKEDIN_AUTHOR_URN`, `LINKEDIN_API_VERSION=202610` (for `CONNECTOR_MODE=real`)
+- `MCP_SERVER_HOST=127.0.0.1`, `MCP_SERVER_PORT=8001`, `MCP_STREAMABLE_HTTP_PATH=/mcp`, `MCP_SERVER_URL=http://127.0.0.1:8001/mcp`
+
+### Starting the MCP Server & Testing Locally (Windows PowerShell)
+1. **Terminal 1 — Start the Streamable HTTP MCP server:**
+   ```powershell
+   .\venv\Scripts\Activate.ps1
+   python -m app.tools.mcp_publishing_server
+   ```
+2. **Terminal 2 — Test dynamic tool discovery and mock publishing via Streamable HTTP:**
+   ```powershell
+   .\venv\Scripts\Activate.ps1
+   python tests/demo_mcp_publishing.py
+   ```
+3. **Run the automated Streamable HTTP integration test (starts and stops its own local MCP server):**
+   ```powershell
+   python -m unittest tests.integration_mcp_streamable_http -v
    ```

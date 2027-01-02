@@ -21,6 +21,7 @@ from app.graph.nodes import build_workflow_nodes
 from app.graph.state import MarketingWorkflowState
 from app.services.brand_profile_service import BrandProfileService
 from app.services.gemini_service import GeminiService
+from app.tools.mcp_client import MCPPublishingClient
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CHECKPOINT_DB_PATH = PROJECT_ROOT / "data" / "langgraph_checkpoints.db"
@@ -72,6 +73,13 @@ def route_after_review(state: MarketingWorkflowState) -> str:
     return "manual_attention"
 
 
+def route_after_human_approval(state: MarketingWorkflowState) -> str:
+    """Publish ONLY after explicit human approval; otherwise end without publishing."""
+    if state.get("approval_status") == "approved":
+        return "publishing"
+    return END
+
+
 def build_marketing_workflow_graph(
     *,
     checkpointer: Optional[Any] = None,
@@ -82,6 +90,7 @@ def build_marketing_workflow_graph(
     social_agent: Optional[SocialMediaContentAgent] = None,
     seo_agent: Optional[SEOAgent] = None,
     review_agent: Optional[ContentReviewAgent] = None,
+    mcp_client: Optional[MCPPublishingClient] = None,
 ):
     """Build and compile the end-to-end Marketing AI LangGraph StateGraph."""
     nodes = build_workflow_nodes(
@@ -92,6 +101,7 @@ def build_marketing_workflow_graph(
         social_agent=social_agent,
         seo_agent=seo_agent,
         review_agent=review_agent,
+        mcp_client=mcp_client,
     )
 
     builder = StateGraph(MarketingWorkflowState)
@@ -126,7 +136,12 @@ def build_marketing_workflow_graph(
     )
     builder.add_edge("revision_handling", "content_generation")
     builder.add_edge("manual_attention", END)
-    builder.add_edge("human_approval", END)
+    builder.add_conditional_edges(
+        "human_approval",
+        route_after_human_approval,
+        {"publishing": "publishing", END: END},
+    )
+    builder.add_edge("publishing", END)
 
     return builder.compile(checkpointer=checkpointer)
 
