@@ -4,7 +4,7 @@
 
 **Marketing AI** is an AI-powered social media and content automation platform designed for marketing teams to connect social media accounts and blog CMS platforms, maintain consistent brand guidelines, generate and adapt content with AI, manage multi-stage approval workflows, schedule automated publishing, and track post performance.
 
-> **Project Status:** **Milestone 8 (MCP Integration & Publishing Tools)** — An official `mcp` (`2.3.0`) Streamable HTTP MCP server (`app/tools/mcp_publishing_server.py`), `MCPPublishingClient` (`app/tools/mcp_client.py`), modular WordPress/LinkedIn/Mock connectors (`app/services/connectors/`), and post-approval LangGraph publishing (`app/graph/`) are implemented. Scheduling, analytics dashboards, and the frontend remain **planned** for upcoming milestones.
+> **Project Status:** **Milestone 9 (Content Scheduling & Analytics)** — Persistent SQLite scheduling (`ScheduledPublishJob`, `PublishHistory`), APScheduler `BackgroundScheduler` integration (`app/services/scheduler_engine.py`), controlled exponential-backoff retries (`app/services/scheduling_service.py`), and historical analytics tracking (`AnalyticsMetric`, `app/services/analytics_service.py`) are implemented alongside Milestones 1–8. FastAPI endpoints and the frontend dashboard remain **planned** for upcoming milestones.
 
 ---
 
@@ -52,7 +52,7 @@ Marketing teams manage content across multiple social channels and blog platform
 
 ## Target Technology Stack
 
-The following stack is used or planned across milestones (currently wired up: Python 3.10+, `python-dotenv`, `google-genai`, `SQLAlchemy`, `pydantic`, `langgraph`, `langgraph-checkpoint-sqlite`, `mcp` 2.x Streamable HTTP, and `requests`):
+The following stack is used or planned across milestones (currently wired up: Python 3.10+, `python-dotenv`, `google-genai`, `SQLAlchemy`, `pydantic`, `langgraph`, `langgraph-checkpoint-sqlite`, `mcp` 2.x Streamable HTTP, `requests`, `APScheduler`, and `tzdata`):
 
 - **Language & Runtime:** Python 3.10+
 - **AI / LLM:** Google Gemini API
@@ -87,7 +87,7 @@ Marketing-AI/
 │
 ├── .env.example         # Environment variable template (no real secrets)
 ├── .gitignore           # Excludes secrets, venv, caches, and local DB files
-├── requirements.txt     # Python dependencies (Gemini, SQLAlchemy, LangGraph, MCP, requests)
+├── requirements.txt     # Python dependencies (Gemini, SQLAlchemy, LangGraph, MCP, APScheduler, requests)
 └── README.md            # Project documentation and roadmap
 ```
 
@@ -102,8 +102,9 @@ Marketing-AI/
 5. **Milestone 5 — AI Content Generation Agents (Done):** Centralized platform specifications (`app/agents/platform_config.py`), Pydantic content schemas (`BlogArticle`, `SocialMediaPost`), `BlogContentAgent`, `SocialMediaContentAgent`, sequential workflow integration (`app/agents/content_workflow.py`), unit tests (`tests/test_content_generation.py`), and live end-to-end demo (`tests/demo_content_generation.py`).
 6. **Milestone 6 — SEO Agent & Content Review Agent (Done):** `SEOAgent` (`app/agents/seo_agent.py`), hybrid deterministic + Gemini `ContentReviewAgent` (`app/agents/content_review_agent.py`), bounded revision loop (`app/agents/improvement_workflow.py`), unit tests (`tests/test_seo_and_review.py`), and live demo (`tests/demo_seo_and_review.py`).
 7. **Milestone 7 — LangGraph Workflow Orchestration (Done):** Typed `MarketingWorkflowState` (`app/graph/state.py`), modular graph nodes (`app/graph/nodes.py`), conditional routing & `SqliteSaver` checkpointing (`app/graph/workflow.py`), `interrupt()` human approval pause/resume, unit tests (`tests/test_langgraph_workflow.py`), and live demo (`tests/demo_langgraph_workflow.py`).
-8. **Milestone 8 — MCP Integration & Publishing Tools (Current):** Official `mcp` Streamable HTTP server (`app/tools/mcp_publishing_server.py`), `MCPPublishingClient` (`app/tools/mcp_client.py`), WordPress REST & LinkedIn Posts API connectors plus clearly labeled simulated connectors (`app/services/connectors/`), post-approval LangGraph publishing node, and automated tests (`tests/test_mcp_publishing.py`).
-9. **Upcoming Milestones:** Scheduling & retry jobs, analytics ingestion, FastAPI endpoints, and frontend UI.
+8. **Milestone 8 — MCP Integration & Publishing Tools (Done):** Official `mcp` Streamable HTTP server (`app/tools/mcp_publishing_server.py`), `MCPPublishingClient` (`app/tools/mcp_client.py`), WordPress REST & LinkedIn Posts API connectors plus clearly labeled simulated connectors (`app/services/connectors/`), post-approval LangGraph publishing node, and automated tests (`tests/test_mcp_publishing.py`).
+9. **Milestone 9 — Content Scheduling & Analytics (Current):** Persistent scheduling & history models (`ScheduledPublishJob`, `PublishHistory`), `SchedulingService` with timezone validation & retry policy, `PublishingSchedulerEngine` (`APScheduler`), `AnalyticsMetric` & `AnalyticsService` with clearly labeled `SimulatedAnalyticsConnector`, and tests (`tests/test_scheduling_and_analytics.py`).
+10. **Upcoming Milestones:** FastAPI endpoints, authentication/RBAC, and frontend dashboard UI.
 
 ---
 
@@ -169,3 +170,38 @@ Set in your local `.env` (never commit `.env`):
    ```powershell
    python -m unittest tests.integration_mcp_streamable_http -v
    ```
+
+---
+
+## Content Scheduling & Analytics (Milestone 9)
+
+### Scheduling Architecture & Lifecycle
+- **Database Models (`app/database/models.py`):**
+  - `ScheduledPublishJob`: Stores approved payloads, `scheduled_at_utc`, IANA `timezone_name`, `status` (`scheduled`, `publishing`, `published`, `simulated`, `failed`, `cancelled`), `max_retries`, `retry_count`, `next_retry_at_utc`, unique `idempotency_key`, and `apscheduler_job_id`.
+  - `PublishHistory`: Append-only attempt trail per job and platform capturing scheduled vs. actual timestamps, `external_id`, `external_url`, `is_simulated`, `error_type`, and `error_message`.
+  - `AnalyticsMetric`: Historical timestamped engagement snapshots (`likes`, `comments`, `shares`, `reach`, `impressions`, `engagement_rate`, `is_simulated`, `data_source`).
+- **Scheduling Service (`app/services/scheduling_service.py`):** Enforces `approval_status == "approved"`, localizes times with `zoneinfo.ZoneInfo` (`tzdata`), supports independent per-platform jobs, rescheduling, cancellation, and aggregate `partially_published` summaries.
+- **APScheduler Engine (`app/services/scheduler_engine.py`):** Uses `BackgroundScheduler` (`DateTrigger`), **never** starts on module import, reloads pending `"scheduled"` jobs from SQLite on `start()` without duplicating existing job IDs, and delegates execution to `MCPPublishingClient`.
+- **Retry Strategy (`RetryPolicy`):** Exponential backoff (`base_delay_seconds * (backoff_factor ** (retry_attempt - 1))`) on transient failures (`429`, `5xx`, `TimeoutError`, `ConnectorAPIError`, `MCPClientError`); zero retries on permanent errors (`ValidationError`, `ConnectorAuthError`, `ConnectorConfigurationError`); checks `PublishHistory` and probes `get_publish_status()` for tentative IDs after uncertain timeouts to prevent duplicate posts.
+
+### Analytics Calculations & Simulated Metrics
+- **Engagement Rate Formula (`calculate_engagement_rate`):**
+  - `((likes + comments + shares) / reach) * 100` (rounded to 2 decimals), falling back to `impressions` when `reach == 0`, or `0.0` when both are `0`.
+- **Simulated vs. Real Analytics:** Because live platform analytics APIs are not connected yet, `SimulatedAnalyticsConnector` (`app/services/analytics_connectors.py`) generates clearly labeled simulated snapshots (`is_simulated=True`, `data_source="simulated_analytics"`). Campaign and platform summaries report `contains_simulated_data` and `all_simulated` explicitly.
+
+### Starting/Stopping the Scheduler & Running Milestone 9 Tests (Windows PowerShell)
+```python
+from app.database import init_db
+from app.services.scheduler_engine import PublishingSchedulerEngine
+from app.services.scheduling_service import SchedulingService
+
+init_db()
+engine = PublishingSchedulerEngine(SchedulingService())
+engine.start(reload_pending=True)   # Explicit start + reloads pending DB jobs
+# ... application runs ...
+engine.shutdown(wait=True)          # Clean shutdown
+```
+
+```powershell
+python -m unittest tests.test_scheduling_and_analytics -v
+```

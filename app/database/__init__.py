@@ -9,12 +9,20 @@ from app.database.database import (
     get_db_session,
     init_db,
 )
-from app.database.models import BrandProfile
+from app.database.models import (
+    AnalyticsMetric,
+    BrandProfile,
+    PublishHistory,
+    ScheduledPublishJob,
+)
 
 __all__ = [
+    "AnalyticsMetric",
+    "BrandProfile",
     "DATABASE_URL",
     "Base",
-    "BrandProfile",
+    "PublishHistory",
+    "ScheduledPublishJob",
     "SessionLocal",
     "create_sqlalchemy_engine",
     "get_db",
